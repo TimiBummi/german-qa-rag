@@ -1,0 +1,20 @@
+[
+  {
+    "label": "Baseline",
+    "exact_match": 0.0,
+    "token_f1": 0.11617381179456997,
+    "bertscore_f1": 0.6513076424598694
+  },
+  {
+    "label": "Fine-tuned",
+    "exact_match": 0.0,
+    "token_f1": 0.10908966205370411,
+    "bertscore_f1": 0.6489704847335815
+  },
+  {
+    "label": "Fine-tuned + RAG",
+    "exact_match": 0.006,
+    "token_f1": 0.2625916806497397,
+    "bertscore_f1": 0.7022452354431152
+  }
+]

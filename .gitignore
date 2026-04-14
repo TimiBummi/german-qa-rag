@@ -1,0 +1,16 @@
+# Model weights — stored on HuggingFace Hub
+qlora-mistral-adapter/*.safetensors
+qlora-mistral-adapter/adapter/*.safetensors
+
+# Build artifacts
+.venv/
+__pycache__/
+*.pyc
+chroma_db/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store

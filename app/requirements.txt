@@ -1,0 +1,9 @@
+datasets<4.0
+sentence-transformers
+chromadb
+tqdm
+gradio
+transformers
+peft
+bitsandbytes
+accelerate
