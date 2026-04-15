@@ -1,0 +1,11 @@
+{
+  "mode": "closed",
+  "split": "test",
+  "n_samples": 500,
+  "index_size": 102,
+  "unique_passages": 102,
+  "recall@1": 0.856,
+  "recall@3": 0.946,
+  "recall@5": 0.966,
+  "mrr@5": 0.9019333333333333
+}
