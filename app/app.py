@@ -15,42 +15,28 @@ import sys
 from pathlib import Path
 
 import gradio as gr
-from sentence_transformers import SentenceTransformer
-import chromadb
 
 # Allow imports from project root
-sys.path.insert(0, str(Path(__file__).parent.parent))
-from model.load_model import load_model, generate
-
-EMBED_MODEL     = "paraphrase-multilingual-mpnet-base-v2"
-COLLECTION_NAME = "germanquad"
-TOP_K           = 3
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from qa.config import Settings
+from qa.pipeline import build_pipeline
 
 
-def build_ui(model, tokenizer, collection, embed_model):
+def build_ui(pipeline):
 
     def answer(question: str) -> tuple[str, str]:
         if not question.strip():
             return "", ""
 
-        # Retrieve top-k passages
-        query_vec = embed_model.encode([question]).tolist()
-        results   = collection.query(query_embeddings=query_vec, n_results=TOP_K)
-
-        passages  = results["documents"][0]
-        titles    = [m.get("title", "") for m in results["metadatas"][0]]
-        context   = "\n\n".join(passages)
-
-        # Generate answer
-        response  = generate(model, tokenizer, question=question, context=context)
+        result = pipeline.answer(question)
 
         # Format sources for display
         sources = "\n\n".join(
-            f"**[{i+1}] {title}**\n{passage[:300]}..."
-            for i, (title, passage) in enumerate(zip(titles, passages))
+            f"**[{i+1}] {p.title}**\n{p.text[:300]}..."
+            for i, p in enumerate(result.passages)
         )
 
-        return response, sources
+        return result.text, sources
 
     with gr.Blocks(title="German QA — Fine-tuned Mistral + RAG") as demo:
         gr.Markdown("## German QA System\nFine-tuned Mistral-7B + RAG over GermanQuad passages")
@@ -82,20 +68,17 @@ def main():
     parser.add_argument("--share",     action="store_true",   help="Create public HF Spaces link")
     args = parser.parse_args()
 
-    adapter = None if args.base_only else args.adapter
+    settings = Settings(
+        embedder="sbert",
+        generator="mistral",
+        chroma_path=args.db_path,
+        mistral_adapter=None if args.base_only else args.adapter,
+    )
+    print("Loading embedding model, ChromaDB index and language model ...")
+    pipeline = build_pipeline(settings)
+    print(f"  {pipeline.store.count():,} passages indexed")
 
-    print("Loading embedding model ...")
-    embed_model = SentenceTransformer(EMBED_MODEL)
-
-    print("Connecting to ChromaDB ...")
-    client     = chromadb.PersistentClient(path=args.db_path)
-    collection = client.get_collection(COLLECTION_NAME)
-    print(f"  {collection.count():,} passages indexed")
-
-    print("Loading language model ...")
-    model, tokenizer = load_model(adapter_path=adapter)
-
-    demo = build_ui(model, tokenizer, collection, embed_model)
+    demo = build_ui(pipeline)
     demo.launch(share=args.share)
 
 

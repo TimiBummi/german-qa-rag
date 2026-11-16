@@ -21,6 +21,21 @@ Evaluated on 500 GermanQuad test questions. Closed eval: temporary index built f
 
 Reproduce: `python evaluate/retrieval_metrics.py --n-samples 500 --top-k 5 --save`
 
+#### SBERT vs. Azure OpenAI `text-embedding-3-small`
+
+Same 500 test questions. **Closed** = 102 passages of the eval questions; **open** = all 3,014 unique passages (the index the RAG pipeline actually uses).
+
+| Embedder | Mode | Recall@1 | Recall@3 | Recall@5 | MRR@5 |
+|---|---|---|---|---|---|
+| SBERT (mpnet, local) | closed | 0.856 | 0.946 | 0.966 | 0.902 |
+| `text-embedding-3-small` (Azure) | closed | **0.952** | **0.984** | **0.994** | **0.969** |
+| SBERT (mpnet, local) | open | 0.564 | 0.714 | 0.786 | 0.648 |
+| `text-embedding-3-small` (Azure) | open | **0.740** | **0.904** | **0.924** | **0.821** |
+
+Much of the gap comes from passage length: SBERT truncates input at 128 tokens, and 97% of GermanQuAD passages are longer (median 273 tokens). It only embeds the first part of each passage. `text-embedding-3-small` takes up to 8,191 tokens. Embedding all 3,014 passages cost ~1.2M tokens (≈ $0.02).
+
+Reproduce: `python data/build_index.py --embedder azure`, then `python evaluate/retrieval_metrics.py --embedder azure --mode open --save`
+
 ### Generation evaluation (Mistral-7B, n=500 GermanQuad test samples)
 
 Three configurations compared: base model only, with QLoRA adapter, and with adapter + RAG.

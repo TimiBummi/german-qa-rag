@@ -1,242 +1,131 @@
 """
 Retrieval evaluation for the German QA RAG pipeline.
 
-Computes Recall@k and MRR@k by checking whether the gold Wikipedia passage
-for each question is recovered among the top-k results.
+Computes Recall@k and MRR@k by checking whether the gold passage for each
+question is among the top-k results. GermanQuAD is extractive QA: every answer
+is a span from a known context, so "correct retrieval" = that exact passage.
 
-GermanQuad is extractive QA: every answer is a span from a known Wikipedia
-context, so "correct retrieval" means the system returned that exact passage.
-
-Two evaluation modes:
-
+Modes:
   --mode closed (default)
-      Builds a temporary in-memory index from the evaluation split's own
-      unique passages. Every gold context is guaranteed to be indexed — this
-      isolates retrieval quality from index completeness and gives a clean,
-      reproducible metric for the embedding model's discrimination ability.
-
+      Temporary in-memory index from the eval questions' own unique passages
+      (102 for the first 500 test questions). Isolates the embedding model's
+      discrimination ability from index completeness.
   --mode open
-      Queries the persistent ChromaDB on disk (built by data/build_index.py).
-      Measures end-to-end pipeline recall as actually deployed.
-      Requires a fully built index (run: python data/build_index.py).
+      Queries the persistent ChromaDB built by data/build_index.py (all 3,014
+      passages). Measures the pipeline as deployed.
 
 Usage:
-    # Closed eval — self-contained, no prior index needed:
-    python evaluate/retrieval_metrics.py
-
-    # Open eval — measures the deployed pipeline:
-    python evaluate/retrieval_metrics.py --mode open --db-path ./chroma_db
-
-    # With options:
-    python evaluate/retrieval_metrics.py --n-samples 500 --top-k 5 --save
+    python evaluate/retrieval_metrics.py --embedder sbert --mode closed --save
+    python evaluate/retrieval_metrics.py --embedder azure --mode open --save
 """
 
 import argparse
 import json
-import hashlib
+import sys
+import time
 from pathlib import Path
 
-from datasets import load_dataset
-from sentence_transformers import SentenceTransformer
-import chromadb
-from tqdm import tqdm
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from evaluate.metrics import recall_at_k, reciprocal_rank
+from qa.config import Settings
+from qa.data import load_germanquad, passage_id, unique_passages
+from qa.pipeline import RAGPipeline, build_embedder
+from qa.stores import ChromaStore, collection_name
 
-EMBED_MODEL     = "paraphrase-multilingual-mpnet-base-v2"
-COLLECTION_NAME = "germanquad"
-
-SCRIPT_DIR      = Path(__file__).parent
+SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = str(SCRIPT_DIR.parent / "chroma_db")
-RESULTS_FILE    = SCRIPT_DIR / "retrieval_results.json"
+RESULTS_FILE = SCRIPT_DIR / "retrieval_results.json"
+KS = (1, 3, 5)
 
 
-def md5(text: str) -> str:
-    return hashlib.md5(text.encode()).hexdigest()
-
-
-# ── Metric helpers ──────────────────────────────────────────────────────────
-
-def recall_at_k(retrieved: list[str], gold: str, k: int) -> float:
-    """1 if the gold passage is among the top-k retrieved results, else 0."""
-    gold_norm = gold.strip()
-    return float(any(doc.strip() == gold_norm for doc in retrieved[:k]))
-
-
-def reciprocal_rank(retrieved: list[str], gold: str) -> float:
-    """1/rank of the first correct result; 0 if not found in the list."""
-    gold_norm = gold.strip()
-    for rank, doc in enumerate(retrieved, start=1):
-        if doc.strip() == gold_norm:
-            return 1.0 / rank
-    return 0.0
-
-
-# ── Index helpers ────────────────────────────────────────────────────────────
-
-def build_temp_index(
-    passages: list[dict],
-    embed_model: SentenceTransformer,
-) -> chromadb.Collection:
-    """
-    Build an in-memory ChromaDB collection from a list of passage dicts.
-
-    Each dict must have keys: id, text, title.
-    Returns the populated collection.
-    """
-    client     = chromadb.EphemeralClient()
-    collection = client.create_collection(
-        name     = COLLECTION_NAME,
-        metadata = {"hnsw:space": "cosine"},
-    )
-
-    texts      = [p["text"]  for p in passages]
-    ids        = [p["id"]    for p in passages]
-    metadatas  = [{"title": p["title"]} for p in passages]
-
-    BATCH = 256
-    for i in range(0, len(passages), BATCH):
-        batch_texts = texts[i : i + BATCH]
-        embeddings  = embed_model.encode(batch_texts, show_progress_bar=False).tolist()
-        collection.add(
-            ids        = ids[i : i + BATCH],
-            embeddings = embeddings,
-            documents  = batch_texts,
-            metadatas  = metadatas[i : i + BATCH],
-        )
-
-    return collection
-
-
-def extract_unique_passages(rows: list[dict]) -> list[dict]:
-    """Deduplicate context passages; preserves insertion order."""
-    seen, result = set(), []
-    for row in rows:
-        ctx = row["context"].strip()
-        key = md5(ctx)
-        if key not in seen:
-            seen.add(key)
-            result.append({
-                "id":    key,
-                "text":  ctx,
-                "title": row.get("title", ""),
-            })
-    return result
-
-
-# ── Main evaluation loop ─────────────────────────────────────────────────────
-
-def evaluate_retrieval(
-    mode: str,
-    db_path: str,
-    split: str,
-    n_samples: int | None,
-    top_k: int,
-) -> dict:
-    # --- Load dataset ---
-    print("Loading GermanQuad ...")
-    dataset = load_dataset("deepset/germanquad", trust_remote_code=True)
-    data = list(dataset[split])
+def evaluate_retrieval(embedder_name: str, mode: str, db_path: str, split: str,
+                       n_samples: int | None, top_k: int) -> dict:
+    print("Loading GermanQuAD ...")
+    data = list(load_germanquad(split))
     if n_samples:
         data = data[:n_samples]
     print(f"  {len(data)} questions from split='{split}'")
 
-    # --- Embedding model ---
-    print(f"Loading embedding model: {EMBED_MODEL}")
-    embed_model = SentenceTransformer(EMBED_MODEL)
+    embedder = build_embedder(Settings(embedder=embedder_name))
+    name = collection_name(embedder.key)
 
-    # --- Index ---
     if mode == "closed":
-        passages = extract_unique_passages(data)
-        print(f"Building temporary in-memory index ({len(passages)} unique passages) ...")
-        collection = build_temp_index(passages, embed_model)
+        passages = unique_passages(data)
+        print(f"Building in-memory index ({len(passages)} unique passages) with {embedder.key} ...")
+        store = ChromaStore.create(name)
+        store.add(passages, embedder.embed([p.text for p in passages]))
     else:
-        print(f"Connecting to on-disk ChromaDB: {db_path}")
-        client     = chromadb.PersistentClient(path=db_path)
-        collection = client.get_collection(COLLECTION_NAME)
-    print(f"  Index contains {collection.count():,} passages")
+        print(f"Opening ChromaDB collection '{name}' at {db_path}")
+        store = ChromaStore.open(db_path, name)
+    print(f"  Index contains {store.count():,} passages")
 
-    # --- Evaluation loop ---
-    recalls  = {1: [], 3: [], 5: []}
-    mrr_list = []
+    pipeline = RAGPipeline(embedder, store, top_k=top_k)
+    start = time.time()
+    results = pipeline.retrieve_many([row["question"] for row in data], k=top_k)
+    query_seconds = time.time() - start
 
-    for row in tqdm(data, desc="Evaluating"):
-        question     = row["question"]
-        gold_context = row["context"].strip()
+    recalls = {k: 0.0 for k in KS if k <= top_k}
+    mrr = 0.0
+    for row, retrieved in zip(data, results):
+        gold = passage_id(row["context"])
+        ids = [p.id for p in retrieved]
+        for k in recalls:
+            recalls[k] += recall_at_k(ids, gold, k)
+        mrr += reciprocal_rank(ids, gold)
 
-        query_vec = embed_model.encode([question]).tolist()
-        results   = collection.query(
-            query_embeddings = query_vec,
-            n_results        = top_k,
-            include          = ["documents"],
-        )
-        retrieved = results["documents"][0]
-
-        for k in [1, 3, 5]:
-            if k <= top_k:
-                recalls[k].append(recall_at_k(retrieved, gold_context, k))
-        mrr_list.append(reciprocal_rank(retrieved, gold_context))
-
-    # --- Aggregate ---
     n = len(data)
-    unique_passages = len(extract_unique_passages(data)) if mode == "closed" else None
     summary = {
-        "mode":             mode,
-        "split":            split,
-        "n_samples":        n,
-        "index_size":       collection.count(),
-        "unique_passages":  unique_passages,
-        "recall@1":         sum(recalls[1]) / n,
-        "recall@3":         sum(recalls[3]) / n,
-        "recall@5":         sum(recalls[5]) / n,
-        "mrr@5":            sum(mrr_list)   / n,
+        "embedder": embedder.key,
+        "mode": mode,
+        "split": split,
+        "n_samples": n,
+        "index_size": store.count(),
+        **{f"recall@{k}": v / n for k, v in recalls.items()},
+        f"mrr@{top_k}": mrr / n,
+        "query_seconds_total": round(query_seconds, 1),
     }
+    if hasattr(embedder, "tokens_used"):
+        summary["embedding_tokens"] = embedder.tokens_used
     return summary
 
 
-# ── CLI ──────────────────────────────────────────────────────────────────────
+def save(summary: dict) -> None:
+    """Results file holds one entry per (embedder, mode); re-runs overwrite their entry."""
+    existing = json.loads(RESULTS_FILE.read_text()) if RESULTS_FILE.exists() else {}
+    if "mode" in existing:  # old single-result format (SBERT closed)
+        existing = {f"sbert/{existing['mode']}": {"embedder": "sbert", **existing}}
+    existing[f"{summary['embedder']}/{summary['mode']}"] = summary
+    RESULTS_FILE.write_text(json.dumps(existing, indent=2))
+    print(f"\nSaved to {RESULTS_FILE}")
+
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Evaluate retrieval pipeline on GermanQuad",
+        description="Evaluate retrieval on GermanQuAD",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__.split("Usage:")[1],
     )
-    parser.add_argument("--mode",      default="closed", choices=["closed", "open"],
-                        help="'closed': temp index from eval split; 'open': use on-disk ChromaDB")
-    parser.add_argument("--db-path",   default=DEFAULT_DB_PATH,
-                        help="Path to ChromaDB directory (open mode only)")
-    parser.add_argument("--split",     default="test",
-                        choices=["train", "validation", "test"],
-                        help="Dataset split to evaluate (default: test)")
-    parser.add_argument("--n-samples", type=int, default=500,
-                        help="Questions to evaluate; None = full split (default: 500)")
-    parser.add_argument("--top-k",     type=int, default=5,
-                        help="Passages to retrieve per question (default: 5)")
-    parser.add_argument("--save",      action="store_true",
-                        help=f"Save results to {RESULTS_FILE}")
+    parser.add_argument("--embedder", default="sbert", choices=["sbert", "azure"])
+    parser.add_argument("--mode", default="closed", choices=["closed", "open"])
+    parser.add_argument("--db-path", default=DEFAULT_DB_PATH, help="ChromaDB directory (open mode)")
+    parser.add_argument("--split", default="test", choices=["train", "test"])
+    parser.add_argument("--n-samples", type=int, default=500, help="0 = full split")
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--save", action="store_true", help=f"Save to {RESULTS_FILE.name}")
     args = parser.parse_args()
 
-    results = evaluate_retrieval(
-        mode=args.mode,
-        db_path=args.db_path,
-        split=args.split,
-        n_samples=args.n_samples,
-        top_k=args.top_k,
-    )
+    r = evaluate_retrieval(args.embedder, args.mode, args.db_path, args.split,
+                           args.n_samples or None, args.top_k)
 
-    sep = "─" * 55
-    print(f"\nRetrieval evaluation ({results['mode']} mode)")
-    print(f"  Split: {results['split']}  |  n={results['n_samples']}  "
-          f"|  index: {results['index_size']:,} passages  |  top-{args.top_k}")
-    print(sep)
-    print(f"  Recall@1    {results['recall@1']:.3f}")
-    print(f"  Recall@3    {results['recall@3']:.3f}")
-    print(f"  Recall@5    {results['recall@5']:.3f}")
-    print(f"  MRR@5       {results['mrr@5']:.3f}")
-
+    print(f"\nRetrieval eval: {r['embedder']}, {r['mode']} mode")
+    print(f"  split={r['split']}  n={r['n_samples']}  index={r['index_size']:,}  top-{args.top_k}")
+    print("-" * 55)
+    for key, val in r.items():
+        if key.startswith(("recall@", "mrr@")):
+            print(f"  {key:<10} {val:.3f}")
     if args.save:
-        RESULTS_FILE.write_text(json.dumps(results, indent=2))
-        print(f"\nSaved to {RESULTS_FILE}")
+        save(r)
 
 
 if __name__ == "__main__":

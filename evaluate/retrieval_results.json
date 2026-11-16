@@ -1,11 +1,52 @@
 {
-  "mode": "closed",
-  "split": "test",
-  "n_samples": 500,
-  "index_size": 102,
-  "unique_passages": 102,
-  "recall@1": 0.856,
-  "recall@3": 0.946,
-  "recall@5": 0.966,
-  "mrr@5": 0.9019333333333333
+  "sbert/closed": {
+    "embedder": "sbert",
+    "mode": "closed",
+    "split": "test",
+    "n_samples": 500,
+    "index_size": 102,
+    "recall@1": 0.856,
+    "recall@3": 0.946,
+    "recall@5": 0.966,
+    "mrr@5": 0.901933333333333,
+    "query_seconds_total": 15.0
+  },
+  "azure-te3small/closed": {
+    "embedder": "azure-te3small",
+    "mode": "closed",
+    "split": "test",
+    "n_samples": 500,
+    "index_size": 102,
+    "recall@1": 0.952,
+    "recall@3": 0.984,
+    "recall@5": 0.994,
+    "mrr@5": 0.9692999999999998,
+    "query_seconds_total": 7.6,
+    "embedding_tokens": 65525
+  },
+  "sbert/open": {
+    "embedder": "sbert",
+    "mode": "open",
+    "split": "test",
+    "n_samples": 500,
+    "index_size": 3014,
+    "recall@1": 0.564,
+    "recall@3": 0.714,
+    "recall@5": 0.786,
+    "mrr@5": 0.6476999999999998,
+    "query_seconds_total": 15.8
+  },
+  "azure-te3small/open": {
+    "embedder": "azure-te3small",
+    "mode": "open",
+    "split": "test",
+    "n_samples": 500,
+    "index_size": 3014,
+    "recall@1": 0.74,
+    "recall@3": 0.904,
+    "recall@5": 0.924,
+    "mrr@5": 0.8210333333333332,
+    "query_seconds_total": 9.8,
+    "embedding_tokens": 8199
+  }
 }
