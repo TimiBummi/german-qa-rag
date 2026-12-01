@@ -26,3 +26,5 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = "2024-10-21"
     azure_embed_deployment: str = "text-embedding-3-small"
     azure_chat_deployment: str = "gpt-4.1-mini"
+    prompt_variant: Literal["A", "B"] = "A"  # see qa/prompts.py
+    max_answer_tokens: int = 256

@@ -58,7 +58,15 @@ def build_generator(settings: Settings) -> Generator:
         from qa.generators import MistralGenerator
 
         return MistralGenerator(settings.mistral_adapter)
-    raise NotImplementedError("Azure generator comes on Day 3")
+    from qa.azure_clients import make_openai_client
+    from qa.generators import AzureOpenAIGenerator
+
+    return AzureOpenAIGenerator(
+        make_openai_client(settings),
+        settings.azure_chat_deployment,
+        prompt=settings.prompt_variant,
+        max_tokens=settings.max_answer_tokens,
+    )
 
 
 def build_pipeline(settings: Settings | None = None, with_generator: bool = True) -> RAGPipeline:

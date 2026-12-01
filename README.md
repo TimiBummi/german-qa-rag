@@ -50,6 +50,69 @@ RAG increases Token F1 by **+141%** (0.109 → 0.263) and BERTScore by +8% vs. f
 
 Reproduce: `evaluate/evaluate.ipynb`
 
+#### Mistral-7B vs. GPT-4.1-mini on Azure (same 500 questions, same metrics, top-3 passages)
+
+| Configuration | Retrieval | Prompt | EM | Token F1 | BERTScore F1 | Avg. words |
+|---|---|---|---|---|---|---|
+| Mistral baseline (no FT, no RAG) | – | Mistral | 0.000 | 0.116 | 0.651 | – |
+| Mistral fine-tuned (no RAG) | – | Mistral | 0.000 | 0.109 | 0.649 | – |
+| Mistral fine-tuned + RAG | SBERT | Mistral | 0.006 | 0.263 | 0.702 | – |
+| GPT-4.1-mini, no RAG | – | A | 0.000 | 0.106 | 0.638 | 24.8 |
+| GPT-4.1-mini + RAG | SBERT | A | 0.002 | 0.248 | 0.687 | 34.8 |
+| GPT-4.1-mini + RAG | te3-small | A | 0.002 | 0.292 | 0.708 | 32.7 |
+| **GPT-4.1-mini + RAG** | **te3-small** | **B** | **0.396** | **0.697** | **0.872** | **5.0** |
+
+Prompt A = the exact instruction Mistral was fine-tuned on, as a chat message. Prompt B = "answer only with the
+shortest span from the text". Generator `gpt-4.1-mini` (DataZoneStandard, EU), temperature 0, max 256 tokens.
+
+What the rows show:
+- **With the same prompt and the same retrieval, GPT-4.1-mini does not beat the fine-tuned Mistral on these metrics**
+  (F1 0.248 vs. 0.263). GPT answers correctly but in full sentences (~35 words), and EM / Token F1 penalise every extra
+  word. The fine-tune taught Mistral a short answer format (likely explanation; Mistral's predictions weren't saved).
+- **Retrieval matters:** SBERT → te3-small raises F1 from 0.248 to 0.292. When the gold passage is in the context, F1 is
+  0.33; when it is missing, 0.05.
+- **The instruction matters most:** prompt A → B, same model and passages: F1 0.292 → 0.697, EM 0.002 → 0.396. Much of
+  what EM / Token F1 measure here is answer style, not knowledge. (Prompt B isn't comparable to the Mistral rows:
+  Mistral was never run with it.)
+- Azure's content filter blocked 4 of 2,000 requests, all false positives (questions about *To Kill a Mockingbird* and
+  Gaddafi's death); they count as wrong answers.
+
+#### LLM-as-judge: are the long answers actually wrong?
+
+EM / Token F1 punish every extra word, so a correct full-sentence answer scores low. Second opinion: Azure AI Foundry's
+built-in evaluators (`azure-ai-evaluation`), judge = gpt-4.1-mini, scores 1-5, pass = score ≥ 3 (SDK default).
+*Similarity* compares the answer with the gold answer (correctness); *Groundedness* checks every claim against the
+retrieved passages (hallucination; RAG configs only).
+
+| Configuration | Token F1 | Token recall | Similarity mean | **Similarity pass (≥ 3)** | Fully correct (= 5) | Groundedness mean | Groundedness pass |
+|---|---|---|---|---|---|---|---|
+| GPT-4.1-mini, no RAG | 0.106 | 0.272 | 2.57 | 43.8 % | 23.8 % | – | – |
+| GPT-4.1-mini + SBERT, prompt A | 0.248 | 0.703 | 4.08 | 81.0 % | 62.4 % | 4.89 | 97.4 % |
+| GPT-4.1-mini + te3, prompt A | 0.292 | 0.830 | **4.59** | **94.2 %** | **75.4 %** | **4.97** | **99.2 %** |
+| GPT-4.1-mini + te3, prompt B | **0.697** | 0.721 | 4.36 | 89.2 % | 69.8 % | 4.86 | 98.4 % |
+
+- **Token F1 badly underrates the full-sentence answers:** prompt A with te3 has F1 0.29, but the judge calls 94 % of
+  its answers correct. The judge and token recall (which ignores extra words) agree: by both, prompt A beats prompt B.
+- The short extractive answers of prompt B lose a little: some spans are too short to carry the full answer.
+- Retrieval quality shows up in every metric: no RAG → SBERT → te3 = 44 % → 81 % → 94 % correct.
+- Hallucination is rare: groundedness ≥ 4.86 everywhere.
+- "Correct" depends on the threshold: score 4 = core right but incomplete. Lenient (≥ 3) and strict (= 5) give the
+  same ranking, at different levels.
+- Caveat: the judge is the same model that wrote the answers and may favour its own style. Human spot-check
+  (`evaluate/judge_check.md`, 25 answers, 12 of them judge/F1 disagreements): the judge's scores were right, with
+  "incomplete" answers correctly scored 4 rather than 5. The sample had only one low score, so it shows the judge is
+  not too strict; it says little about being too lenient. One answer said "not in the text" and then answered from
+  world knowledge: correct content, but ignoring the instruction, which is what Groundedness is for.
+
+Judge cost: ~6.1M input + 0.3M output tokens, ~$2.90 (the evaluators' own instruction prompts are long). The results
+are also in the Foundry project (Evaluation tab), uploaded with pass-through evaluators at no extra model cost.
+Reproduce: `python evaluate/run_judge_eval.py judge --config all`, then `summary --save`, `upload`, `sample`
+(judgments are cached in `evaluate/judgments/`).
+
+Cost of all Azure runs: ~1.38M input + 51k output tokens, roughly $0.70.
+Reproduce: `python evaluate/run_generation_eval.py --config gpt-rag-te3-B --save` (configs: `gpt-norag-A`,
+`gpt-rag-sbert-A`, `gpt-rag-te3-A`, `gpt-rag-te3-B`; predictions are cached in `evaluate/predictions/`).
+
 ### Error analysis: what RAG fixes
 
 RAG improved **119/500 samples by >0.3 Token F1**. The pattern is consistent: without retrieved context, the model either hallucinates or enters a repetition loop; with the correct passage, it grounds its answer precisely.

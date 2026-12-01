@@ -5,6 +5,7 @@ from evaluate.metrics import (
     reciprocal_rank,
     recall_at_k,
     token_f1,
+    token_recall,
 )
 
 
@@ -42,3 +43,9 @@ def test_retrieval_metrics():
     assert recall_at_k(ids, "b", 3) == 1.0
     assert reciprocal_rank(ids, "c") == 1 / 3
     assert reciprocal_rank(ids, "z") == 0.0
+
+
+def test_token_recall_ignores_extra_words():
+    assert token_recall("Der Aufzug wird in Rottweil getestet.", "Rottweil") == 1.0
+    assert token_recall("RWTH Aachen", "An der RWTH Aachen") == 0.5
+    assert token_recall("Köln", "Rottweil") == 0.0

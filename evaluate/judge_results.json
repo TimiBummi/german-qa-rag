@@ -1,0 +1,56 @@
+{
+  "gpt-norag-A": {
+    "config": "gpt-norag-A",
+    "similarity_n": 500,
+    "similarity_mean": 2.566,
+    "similarity_pass_rate": 0.438,
+    "similarity_score5_rate": 0.238,
+    "similarity_tokens_in": 503023,
+    "similarity_tokens_out": 30751
+  },
+  "gpt-rag-sbert-A": {
+    "config": "gpt-rag-sbert-A",
+    "similarity_n": 500,
+    "similarity_mean": 4.076,
+    "similarity_pass_rate": 0.81,
+    "similarity_score5_rate": 0.624,
+    "similarity_tokens_in": 511267,
+    "similarity_tokens_out": 29533,
+    "groundedness_n": 500,
+    "groundedness_mean": 4.894,
+    "groundedness_pass_rate": 0.974,
+    "groundedness_score5_rate": 0.956,
+    "groundedness_tokens_in": 1298059,
+    "groundedness_tokens_out": 68712
+  },
+  "gpt-rag-te3-A": {
+    "config": "gpt-rag-te3-A",
+    "similarity_n": 500,
+    "similarity_mean": 4.586,
+    "similarity_pass_rate": 0.942,
+    "similarity_score5_rate": 0.754,
+    "similarity_tokens_in": 512216,
+    "similarity_tokens_out": 29143,
+    "groundedness_n": 500,
+    "groundedness_mean": 4.968,
+    "groundedness_pass_rate": 0.992,
+    "groundedness_score5_rate": 0.986,
+    "groundedness_tokens_in": 1363371,
+    "groundedness_tokens_out": 67599
+  },
+  "gpt-rag-te3-B": {
+    "config": "gpt-rag-te3-B",
+    "similarity_n": 500,
+    "similarity_mean": 4.36,
+    "similarity_pass_rate": 0.892,
+    "similarity_score5_rate": 0.698,
+    "similarity_tokens_in": 489472,
+    "similarity_tokens_out": 22967,
+    "groundedness_n": 500,
+    "groundedness_mean": 4.86,
+    "groundedness_pass_rate": 0.984,
+    "groundedness_score5_rate": 0.894,
+    "groundedness_tokens_in": 1340624,
+    "groundedness_tokens_out": 64869
+  }
+}

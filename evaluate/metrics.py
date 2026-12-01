@@ -36,6 +36,16 @@ def token_f1(pred: str, gold: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+def token_recall(pred: str, gold: str) -> float:
+    """Share of gold tokens that appear in the prediction. Ignores extra words, so it
+    doesn't punish full-sentence answers (but rewards pasting the whole passage)."""
+    pred_tokens = normalize(pred).split()
+    gold_tokens = normalize(gold).split()
+    if not gold_tokens:
+        return float(not pred_tokens)
+    return sum((Counter(pred_tokens) & Counter(gold_tokens)).values()) / len(gold_tokens)
+
+
 def max_over_refs(metric, pred: str, golds: Sequence[str]) -> float:
     """SQuAD-style: best score against any of the reference answers."""
     return max(metric(pred, g) for g in golds)
