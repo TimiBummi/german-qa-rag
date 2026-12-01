@@ -1,5 +1,6 @@
 """Vector stores: ChromaDB (local, persistent or in-memory) and Azure AI Search (vector / keyword / hybrid)."""
 
+import contextvars
 from typing import Protocol, Sequence
 
 from qa.data import Passage
@@ -116,8 +117,12 @@ class AzureSearchStore:
         if self.mode != "vector" and texts is None:
             raise ValueError(f"mode={self.mode!r} needs the question texts")
         texts = texts or [None] * len(vectors)
+        if len(vectors) == 1:  # the API's case: no thread, so tracing keeps the search under the request
+            return [self._search(vectors[0], texts[0], k)]
         with ThreadPoolExecutor(self.workers) as pool:
-            return list(pool.map(lambda vt: self._search(vt[0], vt[1], k), zip(vectors, texts)))
+            # copy_context: worker threads otherwise lose the caller's trace context (contextvars)
+            futures = [pool.submit(contextvars.copy_context().run, self._search, v, t, k) for v, t in zip(vectors, texts)]
+            return [f.result() for f in futures]
 
     def count(self) -> int:
         return self.client.get_document_count()

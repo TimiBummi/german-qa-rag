@@ -50,3 +50,10 @@ def test_keyword_modes_need_the_question_text():
 def test_unknown_mode_rejected():
     with pytest.raises(ValueError):
         AzureSearchStore(FakeSearchClient(), "semantic")
+
+
+def test_many_questions_keep_order():
+    client = FakeSearchClient()
+    store = AzureSearchStore(client, "hybrid", workers=4)
+    store.search_many([[0.1]] * 5, k=1, texts=[f"q{i}" for i in range(5)])
+    assert sorted(c["search_text"] for c in client.calls) == [f"q{i}" for i in range(5)]
