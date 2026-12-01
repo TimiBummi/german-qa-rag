@@ -65,3 +65,8 @@ def test_refuses_to_start_without_api_key(monkeypatch):
         with TestClient(app):
             pass
     app.state.pipeline = None
+
+
+def test_root_redirects_to_docs(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/docs"
