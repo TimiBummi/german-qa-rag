@@ -1,0 +1,13 @@
+.venv/
+.env
+.git/
+chroma_db/
+qlora-mistral-adapter/
+model/
+data/
+evaluate/
+app/
+tests/
+scripts/
+**/__pycache__/
+*.ipynb

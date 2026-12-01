@@ -1,0 +1,44 @@
+# Test, then build the API image and push it to GitHub Container Registry (ghcr.io).
+# Tags: the commit SHA (immutable, used for deployments) and the branch name (moving).
+name: image
+
+on:
+  push:
+    branches: [main, azure]
+    paths: [qa/**, service/**, tests/**, Dockerfile, .github/workflows/image.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write  # GITHUB_TOKEN may push to this repo's ghcr.io package; no extra secret needed
+
+jobs:
+  test-build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests (no Azure calls)
+        run: |
+          pip install -r service/requirements.txt pytest httpx
+          pytest -q tests/test_service.py tests/test_azure_search_store.py tests/test_generators.py
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name (ghcr.io needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:${{ github.ref_name }}
