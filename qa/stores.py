@@ -1,4 +1,4 @@
-"""Vector stores. Currently ChromaDB (persistent or in-memory); Azure AI Search follows."""
+"""Vector stores: ChromaDB (local, persistent or in-memory) and Azure AI Search (vector / keyword / hybrid)."""
 
 from typing import Protocol, Sequence
 
@@ -16,7 +16,9 @@ def collection_name(embedder_key: str) -> str:
 
 
 class VectorStore(Protocol):
-    def search_many(self, vectors: Sequence[Sequence[float]], k: int) -> list[list[Passage]]: ...
+    def search_many(self, vectors: Sequence[Sequence[float]], k: int,
+                    texts: Sequence[str] | None = None) -> list[list[Passage]]: ...
+    # texts = the raw questions, for stores that also do keyword search (Azure AI Search hybrid).
 
     def count(self) -> int: ...
 
@@ -51,7 +53,8 @@ class ChromaStore:
                 metadatas=[{"title": p.title} for p in chunk],
             )
 
-    def search_many(self, vectors: Sequence[Sequence[float]], k: int) -> list[list[Passage]]:
+    def search_many(self, vectors: Sequence[Sequence[float]], k: int,
+                    texts: Sequence[str] | None = None) -> list[list[Passage]]:
         res = self.collection.query(
             query_embeddings=[list(v) for v in vectors],
             n_results=k,
@@ -70,3 +73,51 @@ class ChromaStore:
 
     def count(self) -> int:
         return self.collection.count()
+
+
+class AzureSearchStore:
+    """Azure AI Search index with fields id, title, content (German analyzer) and contentVector.
+
+    mode="vector"  nearest neighbours of the question embedding (HNSW, cosine) — same as Chroma
+    mode="text"    keyword search only (BM25 over title + content)
+    mode="hybrid"  both, merged by Reciprocal Rank Fusion (done by the service)
+    """
+
+    MODES = ("vector", "text", "hybrid")
+
+    def __init__(self, client, mode: str = "hybrid", workers: int = 4):
+        if mode not in self.MODES:
+            raise ValueError(f"mode must be one of {self.MODES}")
+        self.client, self.mode, self.workers = client, mode, workers
+
+    @classmethod
+    def open(cls, endpoint: str, index: str, mode: str = "hybrid") -> "AzureSearchStore":
+        from azure.identity import DefaultAzureCredential
+        from azure.search.documents import SearchClient
+
+        return cls(SearchClient(endpoint, index, DefaultAzureCredential()), mode)
+
+    def _search(self, vector: Sequence[float] | None, text: str | None, k: int) -> list[Passage]:
+        from azure.search.documents.models import VectorizedQuery
+
+        kwargs = {"top": k, "select": ["id", "title", "content"]}
+        if self.mode in ("vector", "hybrid"):
+            kwargs["vector_queries"] = [VectorizedQuery(vector=list(vector), k_nearest_neighbors=k, fields="contentVector")]
+        search_text = text if self.mode in ("text", "hybrid") else None
+        return [
+            Passage(id=d["id"], text=d["content"], title=d.get("title") or "", score=d["@search.score"])
+            for d in self.client.search(search_text=search_text, **kwargs)
+        ]
+
+    def search_many(self, vectors: Sequence[Sequence[float]], k: int,
+                    texts: Sequence[str] | None = None) -> list[list[Passage]]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        if self.mode != "vector" and texts is None:
+            raise ValueError(f"mode={self.mode!r} needs the question texts")
+        texts = texts or [None] * len(vectors)
+        with ThreadPoolExecutor(self.workers) as pool:
+            return list(pool.map(lambda vt: self._search(vt[0], vt[1], k), zip(vectors, texts)))
+
+    def count(self) -> int:
+        return self.client.get_document_count()

@@ -36,6 +36,31 @@ Much of the gap comes from passage length: SBERT truncates input at 128 tokens, 
 
 Reproduce: `python data/build_index.py --embedder azure`, then `python evaluate/retrieval_metrics.py --embedder azure --mode open --save`
 
+#### Azure AI Search: vector vs. keyword vs. hybrid
+
+Same 500 questions, open mode (3,014 passages). The AI Search index holds the same `text-embedding-3-small` vectors as
+Chroma (copied, not re-embedded), plus the passage text with the German analyzer (`de.microsoft`) for keyword search.
+
+| Store / mode | Recall@1 | Recall@3 | Recall@5 | MRR@5 |
+|---|---|---|---|---|
+| Chroma, vector | 0.740 | 0.904 | 0.924 | 0.821 |
+| AI Search, vector (HNSW, cosine) | 0.740 | 0.904 | 0.924 | 0.821 |
+| AI Search, keyword only (BM25) | 0.720 | 0.874 | 0.902 | 0.796 |
+| **AI Search, hybrid (BM25 + vector, RRF)** | **0.776** | **0.918** | **0.960** | **0.852** |
+
+- Vector mode reproduces Chroma exactly: same vectors, and at 3,014 documents HNSW finds the true nearest neighbours.
+- **Keyword search alone almost matches the embeddings** (R@1 0.72 vs. 0.74) and beats the local SBERT model (0.56).
+  GermanQuAD questions were written by annotators looking at the passage, so they reuse its words.
+- **Hybrid is best on every metric:** +3.6 points Recall@1 and Recall@5. The two methods fail on different questions,
+  and Reciprocal Rank Fusion combines their rankings.
+- Hybrid scores are RRF scores (~0.03), not cosine similarities, so they can't be compared across modes.
+
+Free tier, Sweden Central (Germany West Central had no capacity for new search services). Keyless: role
+*Search Index Data Contributor* for building the index; reading needs only *Search Index Data Reader*.
+Reproduce: `python scripts/build_search_index.py`, then
+`python evaluate/retrieval_metrics.py --embedder azure --mode open --store azure_search --search-mode hybrid --save`
+(modes `vector`, `text`, `hybrid`). Pipeline: `EMBEDDER=azure STORE=azure_search SEARCH_MODE=hybrid GENERATOR=azure`.
+
 ### Generation evaluation (Mistral-7B, n=500 GermanQuad test samples)
 
 Three configurations compared: base model only, with QLoRA adapter, and with adapter + RAG.
@@ -105,7 +130,8 @@ retrieved passages (hallucination; RAG configs only).
   world knowledge: correct content, but ignoring the instruction, which is what Groundedness is for.
 
 Judge cost: ~6.1M input + 0.3M output tokens, ~$2.90 (the evaluators' own instruction prompts are long). The results
-are also in the Foundry project (Evaluation tab), uploaded with pass-through evaluators at no extra model cost.
+are also in the Foundry project (classic portal view → Evaluation; the *New Foundry* page lists only cloud
+evaluations from the OpenAI-style evals API), uploaded with pass-through evaluators at no extra model cost.
 Reproduce: `python evaluate/run_judge_eval.py judge --config all`, then `summary --save`, `upload`, `sample`
 (judgments are cached in `evaluate/judgments/`).
 

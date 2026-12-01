@@ -31,7 +31,7 @@ class RAGPipeline:
         return self.retrieve_many([question], k)[0]
 
     def retrieve_many(self, questions: list[str], k: int | None = None) -> list[list[Passage]]:
-        return self.store.search_many(self.embedder.embed(questions), k or self.top_k)
+        return self.store.search_many(self.embedder.embed(questions), k or self.top_k, texts=questions)
 
     def answer(self, question: str) -> Answer:
         if self.generator is None:
@@ -69,11 +69,23 @@ def build_generator(settings: Settings) -> Generator:
     )
 
 
+def build_store(settings: Settings, embedder_key: str) -> VectorStore:
+    if settings.store == "chroma":
+        from qa.stores import ChromaStore
+
+        return ChromaStore.open(settings.chroma_path, collection_name(embedder_key))
+    if embedder_key != "azure-te3small":
+        raise ValueError("The Azure AI Search index holds text-embedding-3-small vectors: use EMBEDDER=azure")
+    if not settings.azure_search_endpoint:
+        raise ValueError("AZURE_SEARCH_ENDPOINT is not set (see .env)")
+    from qa.stores import AzureSearchStore
+
+    return AzureSearchStore.open(settings.azure_search_endpoint, settings.azure_search_index, settings.search_mode)
+
+
 def build_pipeline(settings: Settings | None = None, with_generator: bool = True) -> RAGPipeline:
     settings = settings or Settings()
     embedder = build_embedder(settings)
-    from qa.stores import ChromaStore
-
-    store = ChromaStore.open(settings.chroma_path, collection_name(embedder.key))
+    store = build_store(settings, embedder.key)
     generator = build_generator(settings) if with_generator else None
     return RAGPipeline(embedder, store, generator, settings.top_k)
