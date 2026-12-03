@@ -24,7 +24,7 @@ jobs:
       - name: Unit tests (no Azure calls)
         run: |
           pip install -r service/requirements.txt pytest httpx
-          pytest -q tests/test_service.py tests/test_azure_search_store.py tests/test_generators.py
+          pytest -q tests/test_service.py tests/test_azure_search_store.py tests/test_generators.py tests/test_agent.py
 
       - uses: docker/login-action@v3
         with:

@@ -139,6 +139,52 @@ Cost of all Azure runs: ~1.38M input + 51k output tokens, roughly $0.70.
 Reproduce: `python evaluate/run_generation_eval.py --config gpt-rag-te3-B --save` (configs: `gpt-norag-A`,
 `gpt-rag-sbert-A`, `gpt-rag-te3-A`, `gpt-rag-te3-B`; predictions are cached in `evaluate/predictions/`).
 
+#### Simple RAG vs. agent (`/ask` vs. `/ask-agent`, Azure AI Search hybrid, same 500 questions)
+
+The agent (`qa/agent.py`) lets the model decide what to search: tool `search_passages(query, top_k)`, at most 3
+searches, then a forced answer. The answer is strict structured output (`quote`, `answer`, `source_ids`, `confidence`)
+and the quote is checked: it must occur verbatim in a cited passage (`quote_verified`).
+**v1:** the model asks for every search itself. **v2:** the first search runs with the question (as in `/ask`), the
+model only searches again if needed; prompt asks for full-sentence answers and the shortest supporting quote.
+v2 was tuned on 100 *train* questions and then run once on the test set.
+
+| | Judge pass (≥ 3) | Fully correct (= 5) | Groundedness pass | Avg. s | p95 s | Model calls | Searches | Gold passage seen | "Not in sources" | Quote verified | ≈ $ / 1k questions |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Simple RAG (`/ask`) | **95.4 %** | **79.4 %** | **99.2 %** | **0.95** | **2.3** | 1 | 1 | 92.8 % | – | – | **0.63** |
+| Agent v1 | 92.6 % | 71.8 % | 96.8 % | 2.81 | 5.2 | 2.09 | 1.09 | 92.6 % | 18 | 77.8 % | 1.24 |
+| Agent v2 (`/ask-agent`) | 93.6 % | 76.2 % | 97.6 % | 2.03 | 3.9 | 1.06 | 1.06 | **94.2 %** | 12 | 74.0 % | 0.98 |
+
+(Token F1 0.298 / 0.311 / 0.304, BERTScore 0.709 for all three. Cost at gpt-4.1-mini list price, $0.40 / $1.60 per
+1M input / output tokens.)
+
+- **On GermanQuAD the agent doesn't pay off.** The questions were written against one paragraph and reuse its
+  wording, so one search with the question already finds the gold passage 93 % of the time. Extra searches rarely
+  happen (≈ 5 %) and rarely help: when the passage isn't found with the question, reformulating mostly doesn't find it
+  either.
+- **Part of the gap is honesty.** All 18 of v1's "not in the sources" answers had no gold passage retrieved — correct
+  refusals. The simple pipeline answered 12 of those questions from world knowledge and the judge counted them as
+  correct (it scores correctness, not sourcing). Without those 18, v1 and simple RAG pass equally (96.1 vs. 96.5 %).
+- **v1 → v2 is a latency fix:** v1 spent a whole model round producing a query ≈ the question. Prefetching the first
+  search takes it from 2 to ~1 model call per question: 2.8 → 2.0 s, −20 % cost, a bit better on every judge metric.
+  The remaining gap to `/ask` is output length (JSON + quote: ~110 vs. ~55 tokens).
+- **"Fully correct" differences are partly judge style:** in a case-by-case look the agent's 4s were correct and
+  complete, but paraphrased ("Beziehungen" vs. "Kontakte") or listed *more* than the gold answer. The judge rewards
+  wording close to the source.
+- **Known limitation, not fixed: ~25 % of quotes fail the check, mostly not because they're invented.** When copying
+  text with ä/ü/ß/„“ into the JSON string, the model garbles the escapes (`Gl\x00e4ubigen` for "Gläubigen", literal
+  `ü`, `\x17…\x17` for „…“), while the free-text answer is almost never affected. Not caused by constrained
+  decoding: re-running the failed questions with `strict: false` gave the same garbling (40 of 105 either way).
+  Shorter quotes (v2) didn't help either. A few quotes break the "no ellipsis" rule. The check stays strict and
+  reports the failure instead of hiding it.
+
+When would the agent win? Vague or conversational questions, questions that need two facts from different places,
+or a corpus where the question's wording doesn't match the text — none of which GermanQuAD tests. And whenever a
+source is mandatory: the agent refuses instead of answering from world knowledge.
+
+Reproduce: `python evaluate/run_generation_eval.py --config gpt-agent-v2 --rpm 45 --save` (configs
+`gpt-rag-search-A`, `gpt-agent`, `gpt-agent-v2`; `<config>@dev` = 100 train questions), then
+`python evaluate/run_judge_eval.py judge --config gpt-agent-v2`.
+
 ### Error analysis: what RAG fixes
 
 RAG improved **119/500 samples by >0.3 Token F1**. The pattern is consistent: without retrieved context, the model either hallucinates or enters a repetition loop; with the correct passage, it grounds its answer precisely.

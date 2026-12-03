@@ -10,6 +10,15 @@ Configs:
   gpt-rag-sbert-A  SBERT retrieval (same as Mistral RAG)  (isolates the generator)
   gpt-rag-te3-A    text-embedding-3-small retrieval       (isolates retrieval, vs. the row above)
   gpt-rag-te3-B    te3 retrieval, extractive prompt B     (answer style vs. metric)
+  gpt-rag-search-A Azure AI Search hybrid, prompt A        (the /ask service; baseline for the agent)
+  gpt-agent        agent v1: model searches itself (≤3), JSON + quote check (cached; code is now v2, commit of 02.12.)
+  gpt-agent-v2     agent v2: prefetch search with the question, full-sentence answers, shortest quote
+
+<config>@dev runs the same config on 100 random questions from the *train* split (seed 0): prompt changes are
+tuned there, so the 500 test questions are only used once per version.
+
+The agent makes several model calls per question; --rpm then limits questions, not calls,
+so give it a lower --rpm (and more TPM on the deployment) than the single-call configs.
 
 Requests are throttled client-side (--rpm). The deployment allows 1 request/min per 1k TPM,
 and Azure reserves prompt + max_tokens against the TPM when it admits a request, so
@@ -48,7 +57,23 @@ CONFIGS = {
     "gpt-rag-sbert-A": {"embedder": "sbert", "prompt": "A"},
     "gpt-rag-te3-A": {"embedder": "azure", "prompt": "A"},
     "gpt-rag-te3-B": {"embedder": "azure", "prompt": "B"},
+    "gpt-rag-search-A": {"embedder": "azure", "store": "azure_search", "prompt": "A"},
+    "gpt-agent": {"embedder": "azure", "store": "azure_search", "prompt": "A", "agent": True},
+    "gpt-agent-v2": {"embedder": "azure", "store": "azure_search", "prompt": "A", "agent": True},
 }
+for _name in ("gpt-rag-search-A", "gpt-agent-v2"):
+    CONFIGS[f"{_name}@dev"] = {**CONFIGS[_name], "dev": True}
+DEV_SIZE, DEV_SEED = 100, 0
+
+
+def load_rows(config: str, n: int) -> list[dict]:
+    if CONFIGS[config].get("dev"):
+        import random
+
+        train = load_germanquad("train")
+        idx = random.Random(DEV_SEED).sample(range(len(train)), DEV_SIZE)
+        return [train[i] for i in idx][:n]
+    return list(load_germanquad("test"))[:n]
 
 
 # ── Throttle ─────────────────────────────────────────────────────────────────
@@ -94,6 +119,8 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
     todo = [r for r in rows if str(r["id"]) not in cache]
     print(f"{config}: {len(rows) - len(todo)} cached, {len(todo)} to ask Azure")
 
+    if todo and spec.get("agent"):
+        return predict_agent(config, rows, todo, cache, path, workers, rpm)
     if todo:
         settings = Settings(generator="azure", prompt_variant=spec["prompt"])
         generator = build_generator(settings)
@@ -101,7 +128,8 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
         contexts: list[list] = [[] for _ in todo]
         if spec["embedder"]:
             print(f"Retrieving top-{settings.top_k} with {spec['embedder']} ...")
-            pipeline = build_pipeline(Settings(embedder=spec["embedder"]), with_generator=False)
+            pipeline = build_pipeline(Settings(embedder=spec["embedder"], store=spec.get("store", "chroma")),
+                                      with_generator=False)
             contexts = pipeline.retrieve_many([r["question"] for r in todo])
 
         lock = threading.Lock()
@@ -109,7 +137,9 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
 
         def ask(row, passages):
             throttle.wait()
+            t = time.perf_counter()
             c = generator.complete(row["question"], format_context(passages) if passages else "")
+            seconds = time.perf_counter() - t  # generation only; retrieval ran in bulk above
             gold_pid = passage_id(row["context"])
             return {
                 "id": str(row["id"]),
@@ -122,6 +152,7 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
                 "completion_tokens": c.completion_tokens,
                 "finish_reason": c.finish_reason,
                 "filtered": c.filtered,
+                "seconds": round(seconds, 2),
             }
 
         t0 = time.time()
@@ -137,6 +168,61 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
                     print(f"  {i}/{len(todo)}  ({time.time() - t0:.0f} s)")
 
     return [cache[str(r["id"])] for r in rows]
+
+
+def predict_agent(config, rows, todo, cache, path, workers, rpm) -> list[dict]:
+    from qa.agent import build_agent
+
+    spec = CONFIGS[config]
+    pipeline = build_pipeline(Settings(embedder=spec["embedder"], store=spec["store"], generator="azure",
+                                       prompt_variant=spec["prompt"]))
+    agent = build_agent(pipeline)
+    throttle = Throttle(rpm)
+    lock = threading.Lock()
+
+    def ask(row):
+        throttle.wait()
+        t = time.perf_counter()
+        r = agent.run(row["question"])
+        seconds = time.perf_counter() - t  # whole loop: model calls + searches
+        retrieved = [p.id for p in r.passages]
+        return {
+            "id": str(row["id"]),
+            "question": row["question"],
+            "gold": row["answers"]["text"],
+            "pred": r.answer,
+            "retrieved_ids": retrieved,  # everything the agent saw (groundedness judge uses these)
+            "gold_retrieved": passage_id(row["context"]) in set(retrieved),
+            "prompt_tokens": r.prompt_tokens,
+            "completion_tokens": r.completion_tokens,
+            "finish_reason": r.finish_reason,
+            "filtered": r.filtered,
+            "seconds": round(seconds, 2),
+            "queries": r.queries,
+            "searches": r.searches_made,
+            "model_calls": r.model_calls,
+            "quote": r.quote,
+            "quote_verified": r.quote_verified,
+            "cited_ids": r.source_ids,
+            "confidence": r.confidence,
+            "error": r.error,
+        }
+
+    t0 = time.time()
+    with path.open("a", encoding="utf-8") as f, ThreadPoolExecutor(workers) as pool:
+        futures = [pool.submit(ask, r) for r in todo]
+        for i, fut in enumerate(as_completed(futures), 1):
+            rec = fut.result()
+            with lock:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                f.flush()
+            cache[rec["id"]] = rec
+            if i % 50 == 0 or i == len(todo):
+                print(f"  {i}/{len(todo)}  ({time.time() - t0:.0f} s)")
+    return [cache[str(r["id"])] for r in rows]
+
+
+NOT_FOUND = "nicht in den gefundenen Quellen"
 
 
 def summarize(config: str, recs: list[dict], bertscore: bool) -> dict:
@@ -167,6 +253,20 @@ def summarize(config: str, recs: list[dict], bertscore: bool) -> dict:
         out["gold_passage_in_context"] = len(hit) / n
         out["token_f1_if_gold_retrieved"] = mean(hit)
         out["token_f1_if_gold_missed"] = mean(miss)
+    timed = [r["seconds"] for r in recs if "seconds" in r]
+    if timed:
+        timed.sort()
+        out["avg_seconds"] = mean(timed)
+        out["p95_seconds"] = timed[int(0.95 * (len(timed) - 1))]
+    if recs and "searches" in recs[0]:  # agent
+        answered = [r for r in recs if r["pred"] and NOT_FOUND not in r["pred"]]
+        out["avg_searches"] = mean([r["searches"] for r in recs])
+        out["searches_histogram"] = {k: sum(r["searches"] == k for r in recs) for k in range(4)}
+        out["avg_model_calls"] = mean([r["model_calls"] for r in recs])
+        out["said_not_found"] = sum(NOT_FOUND in r["pred"] for r in recs)
+        out["quote_verified_of_answered"] = mean([r["quote_verified"] for r in answered])
+        out["confidence"] = {c: sum(r["confidence"] == c for r in recs) for c in ("high", "medium", "low")}
+        out["errors"] = sum(bool(r["error"]) for r in recs)
     if bertscore:
         from bert_score import score as bert_score
 
@@ -189,14 +289,14 @@ def main():
     ap.add_argument("--save", action="store_true", help=f"store the summary in {RESULTS_FILE.name}")
     args = ap.parse_args()
 
-    rows = list(load_germanquad("test"))[: args.n]
+    rows = load_rows(args.config, args.n)
     recs = predict(args.config, rows, args.workers, args.rpm)
     summary = summarize(args.config, recs, bertscore=not args.no_bertscore)
 
     print(f"\nGeneration eval: {args.config}  (n={summary['n']})")
     print("-" * 55)
     for k, v in summary.items():
-        if k not in ("config", "n"):
+        if k not in ("config", "n"):  # dicts (histograms) print as-is
             print(f"  {k:28s} {v:.3f}" if isinstance(v, float) else f"  {k:28s} {v}")
 
     if args.save:
