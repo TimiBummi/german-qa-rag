@@ -16,3 +16,6 @@ chroma_db/
 .DS_Store
 .azure-foundry-name
 .env
+
+# deploy output (URLs of the current deployment)
+infra/outputs.json

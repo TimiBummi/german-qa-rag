@@ -76,9 +76,14 @@ def test_refuses_to_start_without_api_key(monkeypatch):
     app.state.pipeline = app.state.agent = None
 
 
-def test_root_redirects_to_docs(client):
+def test_root_redirects_to_ui(client):
     r = client.get("/", follow_redirects=False)
-    assert r.status_code == 307 and r.headers["location"] == "/docs"
+    assert r.status_code == 307 and r.headers["location"] == "/ui"
+
+
+def test_ui_page_is_served_without_key(client):
+    r = client.get("/ui/")
+    assert r.status_code == 200 and "German QA RAG" in r.text
 
 
 def test_ask_agent_needs_key_and_returns_verified_quote(client):

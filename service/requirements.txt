@@ -7,3 +7,4 @@ openai==3.51.0
 azure-identity==1.27.0
 azure-search-documents==12.1.0
 azure-monitor-opentelemetry==1.8.12
+gradio==6.34.0  # web UI at /ui; the biggest dependency in the image
