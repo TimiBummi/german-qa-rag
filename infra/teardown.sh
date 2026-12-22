@@ -11,9 +11,13 @@ RG=${1:?usage: infra/teardown.sh <resource-group-name>}
 LOCATION=${LOCATION:-germanywestcentral}
 FOUNDRY=${FOUNDRY:-german-qa}
 export MSYS_NO_PATHCONV=1
+command -v az >/dev/null || export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"
 
-echo "== deleting resource group $RG (takes a few minutes)"
-az group delete -n "$RG" --yes
+# Rerun-safe: the deletion runs in Azure, so it continues even if this script is interrupted.
+if [ "$(az group exists -n "$RG")" = "true" ]; then
+  echo "== deleting resource group $RG (takes a few minutes)"
+  az group delete -n "$RG" --yes
+fi
 
 echo "== purging soft-deleted Foundry account $FOUNDRY"
 az cognitiveservices account purge -l "$LOCATION" -g "$RG" -n "$FOUNDRY" \

@@ -1,6 +1,6 @@
 """
 HTTP API for the RAG pipeline (FastAPI). Runs fully on Azure: text-embedding-3-small →
-Azure AI Search (hybrid) → gpt-4.1-mini, all keyless via the container's managed identity.
+Azure AI Search (hybrid) → gpt-5.4-mini, all keyless via the container's managed identity.
 
     GET  /         redirects to /ui
     GET  /ui       web UI (Gradio, service/ui.py): public, rate-limited per IP and per day instead of a key
@@ -15,7 +15,7 @@ Configuration (environment variables, see qa/config.py):
     EMBEDDER=azure STORE=azure_search GENERATOR=azure SEARCH_MODE=hybrid PROMPT_VARIANT=A
     AZURE_OPENAI_ENDPOINT, AZURE_SEARCH_ENDPOINT
     APPLICATIONINSIGHTS_CONNECTION_STRING   optional; enables tracing to Application Insights
-    UI_PER_IP_LIMIT=20 UI_DAILY_LIMIT=100   questions per visitor / in total per day via the UI
+    UI_PER_IP_LIMIT=20 UI_DAILY_LIMIT=50    questions per visitor / in total per day via the UI
 
 Run locally:
     API_KEY=dev uvicorn service.main:app --reload

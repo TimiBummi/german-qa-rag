@@ -36,6 +36,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel, ValidationError
 
 from qa.data import Passage
+from qa.generators import sampling_params
 
 try:  # spans show up in App Insights when the service runs with Azure Monitor; no-op otherwise
     from opentelemetry import trace
@@ -148,7 +149,7 @@ class AgentResult:
     completion_tokens: int = 0
     finish_reason: str | None = None
     filtered: bool = False
-    error: str | None = None  # set if the final message couldn't be parsed (e.g. cut off by max_tokens)
+    error: str | None = None  # set if the final message couldn't be parsed (e.g. cut off by the token limit)
 
     @property
     def searches_made(self) -> int:
@@ -172,6 +173,7 @@ class RAGAgent:
         max_k: int = 5,
         max_tokens: int = 512,
         prefetch: bool = True,
+        reasoning_effort="none",
     ):
         self.client = client
         self.deployment = deployment
@@ -181,6 +183,7 @@ class RAGAgent:
         self.max_k = max_k
         self.max_tokens = max_tokens  # per model call; JSON + quote need more room than a plain answer
         self.prefetch = prefetch
+        self.reasoning_effort = reasoning_effort  # see qa.generators.sampling_params
 
     def run(self, question: str) -> AgentResult:
         from openai import BadRequestError
@@ -214,8 +217,7 @@ class RAGAgent:
                         tool_choice="none" if final else "auto",
                         parallel_tool_calls=False,  # strict tools need it; also keeps the count simple
                         response_format=OUTPUT_SCHEMA,
-                        temperature=0,
-                        max_tokens=self.max_tokens,
+                        **sampling_params(self.max_tokens, self.reasoning_effort),
                     )
             except BadRequestError as e:
                 if getattr(e, "code", None) == "content_filter" or "content_filter" in str(e):
@@ -280,4 +282,4 @@ def build_agent(pipeline, max_searches: int = 3) -> RAGAgent:
     """Agent on top of an Azure pipeline: same chat deployment and the same search as /ask."""
     gen = pipeline.generator
     return RAGAgent(gen.client, gen.deployment, retrieve=lambda q, k: pipeline.retrieve(q, k),
-                    max_searches=max_searches, default_k=pipeline.top_k)
+                    max_searches=max_searches, default_k=pipeline.top_k, reasoning_effort=gen.reasoning_effort)

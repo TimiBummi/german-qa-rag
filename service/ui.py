@@ -6,7 +6,7 @@ App Insights) and never needs the API key. A separate UI container would have to
 would add a deployment and a second cold start without adding security.
 
 The UI is public, so it has its own cost guard instead of the key:
-- per visitor (IP) and per day in total (UI_PER_IP_LIMIT=20, UI_DAILY_LIMIT=100). Counters live in memory → this only
+- per visitor (IP) and per day in total (UI_PER_IP_LIMIT=20, UI_DAILY_LIMIT=50). Counters live in memory → this only
   works with maxReplicas 1 (set in infra/main.bicep), and a restart resets them. Fine for a demo.
 - one question at a time (Gradio's queue runs each event with concurrency 1)
 - the hard ceiling stays the deployment's TPM limit.
@@ -117,14 +117,14 @@ def make_handler(run_simple: Callable, run_agent: Callable, limiter: UsageLimite
 def build_ui(run_simple: Callable, run_agent: Callable, limiter: UsageLimiter | None = None,
              max_chars: int = 500) -> gr.Blocks:
     limiter = limiter or UsageLimiter(per_ip=int(os.environ.get("UI_PER_IP_LIMIT", 20)),
-                                      per_day=int(os.environ.get("UI_DAILY_LIMIT", 100)))
+                                      per_day=int(os.environ.get("UI_DAILY_LIMIT", 50)))
     answer = make_handler(run_simple, run_agent, limiter, max_chars)
 
     with gr.Blocks(title="German QA RAG") as ui:
         gr.Markdown(
             "# German QA RAG\n"
             "Fragen zu 3.014 Abschnitten der deutschen Wikipedia (GermanQuAD). "
-            "Hybride Suche in Azure AI Search, Antwort von gpt-4.1-mini.  \n"
+            "Hybride Suche in Azure AI Search, Antwort von gpt-5.4-mini.  \n"
             "**Einfaches RAG**: eine Suche, dann die Antwort. **Agent**: entscheidet selbst, ob er noch einmal sucht, "
             "und belegt die Antwort mit einem Zitat."
         )

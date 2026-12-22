@@ -6,7 +6,7 @@ import httpx
 import openai
 import pytest
 
-from qa.generators import AzureOpenAIGenerator
+from qa.generators import AzureOpenAIGenerator, sampling_params
 from qa.prompts import INSTRUCTION, build_messages
 
 
@@ -60,10 +60,11 @@ class FakeClient:
 
 def test_generator_sends_deterministic_capped_request_and_strips_answer():
     client = FakeClient()
-    gen = AzureOpenAIGenerator(client, "gpt-4.1-mini", prompt="B", max_tokens=64)
+    gen = AzureOpenAIGenerator(client, "gpt-5.4-mini", prompt="B", max_tokens=64)
     c = gen.complete("Wann?", "Text X")
     call = client.calls[0]
-    assert call["temperature"] == 0 and call["max_tokens"] == 64 and call["model"] == "gpt-4.1-mini"
+    assert call["temperature"] == 0 and call["max_completion_tokens"] == 64 and call["model"] == "gpt-5.4-mini"
+    assert call["reasoning_effort"] == "none" and "max_tokens" not in call  # gpt-5.4-mini rejects max_tokens
     assert call["messages"][0]["role"] == "system"
     assert (c.text, c.prompt_tokens, c.completion_tokens, c.filtered) == ("1961", 100, 3, False)
     assert gen.generate("Wann?") == "1961"
@@ -88,3 +89,14 @@ def test_blocked_prompt_returns_empty_filtered_answer():
 def test_other_bad_requests_still_raise():
     with pytest.raises(openai.BadRequestError):
         AzureOpenAIGenerator(FakeClient(error=_bad_request("invalid_request"))).complete("Wann?")
+
+
+@pytest.mark.parametrize("effort, expected", [
+    ("none", {"max_completion_tokens": 64, "reasoning_effort": "none", "temperature": 0}),
+    # reasoning on: the API accepts only the default temperature (400 for temperature=0)
+    ("low", {"max_completion_tokens": 64, "reasoning_effort": "low"}),
+    # non-reasoning models (gpt-4.1-mini) reject reasoning_effort, so it isn't sent at all
+    (None, {"max_completion_tokens": 64, "temperature": 0}),
+])
+def test_sampling_params_match_what_the_api_accepts(effort, expected):
+    assert sampling_params(64, effort) == expected

@@ -25,9 +25,11 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str | None = None
     azure_openai_api_version: str = "2024-10-21"
     azure_embed_deployment: str = "text-embedding-3-small"
-    azure_chat_deployment: str = "gpt-4.1-mini"
+    azure_chat_deployment: str = "gpt-5.4-mini"  # gpt-4.1-mini until 22.12.2026 (no new quota: Legacy)
     prompt_variant: Literal["A", "B"] = "A"  # see qa/prompts.py
     max_answer_tokens: int = 256
+    # "none" keeps temperature=0 possible; None for non-reasoning models (see qa.generators.sampling_params)
+    reasoning_effort: Literal["none", "low", "medium", "high"] | None = "none"
     azure_search_endpoint: str | None = None
     azure_search_index: str = "germanquad-te3small"  # vectors from text-embedding-3-small
     search_mode: Literal["vector", "text", "hybrid"] = "hybrid"

@@ -48,12 +48,12 @@ param apiKey string
 @description('Your Entra object id (az ad signed-in-user show --query id -o tsv) → roles to run the eval + index script. Empty = skip.')
 param developerPrincipalId string = ''
 
-@description('Tokens per minute in thousands, per model. Ceiling per minute, not per month: 10k TPM fully used ≈ $100+/month.')
+@description('Tokens per minute in thousands, per model. Ceiling per minute, not per month: 10k TPM fully used ≈ $100+/month. 0 = skip that deployment (no quota yet); the app then deploys, but answers fail until the model exists.')
 param chatCapacity int = 10
 param embedCapacity int = 10
 
-@description('Questions via the public UI per day in total. This is what really caps the token bill: 100/day ≈ $3–4/month worst case.')
-param uiDailyLimit int = 100
+@description('Questions via the public UI per day in total. This is what really caps the token bill: with gpt-5.4-mini (agent ≈ $0.0018/question) 50/day ≈ $2.70/month worst case.')
+param uiDailyLimit int = 50
 param uiPerIpLimit int = 20
 
 @description('Log Analytics ingestion per day. Hard cap: ingestion stops when reached (we produce a few MB/day).')
@@ -92,16 +92,27 @@ resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   properties: {}
 }
 
-var models = [
-  { name: 'gpt-4.1-mini', version: '2025-04-14', capacity: chatCapacity, upgrade: 'OnceCurrentVersionExpired' }
-  { name: 'text-embedding-3-small', version: '1', capacity: embedCapacity, upgrade: 'OnceNewDefaultVersionAvailable' }
-]
+// gpt-4.1-mini (used for the Day 1–6 evals) is "Legacy" now: no new DataZoneStandard quota on this subscription
+// since the pay-as-you-go upgrade. gpt-5.4-mini is GA, has EU data-zone quota and is supported until 09/2027.
+var chatModel = 'gpt-5.4-mini'
+var chatVersion = '2026-03-17'
+var embedModel = 'text-embedding-3-small'
+
+// Models with capacity 0 are left out: lets the rest deploy while a model has no quota yet
+// (the portal's quota request page needs an existing account).
+var models = filter([
+  { name: chatModel, version: chatVersion, capacity: chatCapacity, upgrade: 'OnceCurrentVersionExpired' }
+  { name: embedModel, version: '1', capacity: embedCapacity, upgrade: 'OnceNewDefaultVersionAvailable' }
+], m => m.capacity > 0)
 
 // One after the other: parallel deployment changes on the same account fail with a conflict.
 @batchSize(1)
 resource deployments 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for m in models: {
   parent: foundry
   name: m.name
+  // Explicit, because nothing in here references the project: without it Bicep runs both in parallel and the
+  // account rejects the second change with RequestConflict (seen on the first fresh deploy, 22.12.2026).
+  dependsOn: [project]
   sku: {
     name: 'DataZoneStandard' // processed within the EU data zone
     capacity: m.capacity
@@ -206,8 +217,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'API_KEY', secretRef: 'api-key' }
             { name: 'AZURE_OPENAI_ENDPOINT', value: foundry.properties.endpoint }
             { name: 'AZURE_SEARCH_ENDPOINT', value: 'https://${search.name}.search.windows.net' }
-            { name: 'AZURE_CHAT_DEPLOYMENT', value: deployments[0].name }
-            { name: 'AZURE_EMBED_DEPLOYMENT', value: deployments[1].name }
+            { name: 'AZURE_CHAT_DEPLOYMENT', value: chatModel } // deployment name = model name
+            { name: 'AZURE_EMBED_DEPLOYMENT', value: embedModel }
             // Not a secret: an ingestion address. Who may *read* the data is controlled by RBAC.
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
             { name: 'UI_DAILY_LIMIT', value: string(uiDailyLimit) }

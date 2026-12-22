@@ -13,6 +13,9 @@ Configs:
   gpt-rag-search-A Azure AI Search hybrid, prompt A        (the /ask service; baseline for the agent)
   gpt-agent        agent v1: model searches itself (≤3), JSON + quote check (cached; code is now v2, commit of 02.12.)
   gpt-agent-v2     agent v2: prefetch search with the question, full-sentence answers, shortest quote
+  gpt54-*          the same config with gpt-5.4-mini (reasoning_effort="none", temperature 0) instead of gpt-4.1-mini:
+                   4.1-mini got no new quota after the pay-as-you-go upgrade (Legacy model), 22.12.2026.
+                   Only the generator changes; retrieval, prompt and questions are identical.
 
 <config>@dev runs the same config on 100 random questions from the *train* split (seed 0): prompt changes are
 tuned there, so the 500 test questions are only used once per version.
@@ -61,7 +64,12 @@ CONFIGS = {
     "gpt-agent": {"embedder": "azure", "store": "azure_search", "prompt": "A", "agent": True},
     "gpt-agent-v2": {"embedder": "azure", "store": "azure_search", "prompt": "A", "agent": True},
 }
+# Every config names its model, so a rerun of an old config can never mix in answers from another model.
+for _spec in CONFIGS.values():
+    _spec.update(model="gpt-4.1-mini", effort=None)
 for _name in ("gpt-rag-search-A", "gpt-agent-v2"):
+    CONFIGS[_name.replace("gpt-", "gpt54-", 1)] = {**CONFIGS[_name], "model": "gpt-5.4-mini", "effort": "none"}
+for _name in ("gpt-rag-search-A", "gpt-agent-v2", "gpt54-rag-search-A", "gpt54-agent-v2"):
     CONFIGS[f"{_name}@dev"] = {**CONFIGS[_name], "dev": True}
 DEV_SIZE, DEV_SEED = 100, 0
 
@@ -122,7 +130,8 @@ def predict(config: str, rows: list[dict], workers: int, rpm: float) -> list[dic
     if todo and spec.get("agent"):
         return predict_agent(config, rows, todo, cache, path, workers, rpm)
     if todo:
-        settings = Settings(generator="azure", prompt_variant=spec["prompt"])
+        settings = Settings(generator="azure", prompt_variant=spec["prompt"], azure_chat_deployment=spec["model"],
+                            reasoning_effort=spec["effort"])
         generator = build_generator(settings)
 
         contexts: list[list] = [[] for _ in todo]
@@ -175,7 +184,8 @@ def predict_agent(config, rows, todo, cache, path, workers, rpm) -> list[dict]:
 
     spec = CONFIGS[config]
     pipeline = build_pipeline(Settings(embedder=spec["embedder"], store=spec["store"], generator="azure",
-                                       prompt_variant=spec["prompt"]))
+                                       prompt_variant=spec["prompt"], azure_chat_deployment=spec["model"],
+                                       reasoning_effort=spec["effort"]))
     agent = build_agent(pipeline)
     throttle = Throttle(rpm)
     lock = threading.Lock()

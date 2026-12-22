@@ -99,6 +99,11 @@ def main():
     print(f"Read {len(docs)} passages + vectors from Chroma '{col.name}'")
 
     client = SearchClient(s.azure_search_endpoint, s.azure_search_index, cred)
+    # Rerun-safe: re-uploading over a complete index fails on the Free tier ("Storage quota has been exceeded",
+    # 50 MB): overwritten documents still count until Search compacts them (seen on a redeploy, 22.12.2026).
+    if not args.recreate and client.get_document_count() == len(docs):
+        print(f"Index {s.azure_search_index} already holds all {len(docs)} documents, skipping the upload")
+        return
     t0 = time.time()
     for i in range(0, len(docs), args.batch):
         results = client.merge_or_upload_documents(docs[i : i + args.batch])

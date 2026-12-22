@@ -52,7 +52,7 @@ def make_agent(replies, passages=(TOWER, OTHER), max_searches=3, prefetch=False)
         searched.append((q, k))
         return list(passages)[:k]
 
-    agent = RAGAgent(client, "gpt-4.1-mini", retrieve, max_searches=max_searches, prefetch=prefetch)
+    agent = RAGAgent(client, "gpt-5.4-mini", retrieve, max_searches=max_searches, prefetch=prefetch)
     return agent, client, searched
 
 
@@ -93,6 +93,7 @@ def test_every_request_uses_strict_schema_and_single_tool_calls():
     for req in client.requests:
         assert req["response_format"]["json_schema"]["strict"] is True
         assert req["parallel_tool_calls"] is False and req["temperature"] == 0
+        assert req["reasoning_effort"] == "none" and "max_tokens" not in req
 
 
 def test_search_limit_forces_an_answer_without_tools():

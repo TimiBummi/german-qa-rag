@@ -66,6 +66,7 @@ def build_generator(settings: Settings) -> Generator:
         settings.azure_chat_deployment,
         prompt=settings.prompt_variant,
         max_tokens=settings.max_answer_tokens,
+        reasoning_effort=settings.reasoning_effort,
     )
 
 

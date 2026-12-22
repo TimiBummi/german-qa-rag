@@ -52,8 +52,9 @@ for passage, vec in zip(PASSAGES, p_vecs):
 # --- Generation: same instruction wording as the Mistral prompt ---
 resp = client.chat.completions.create(
     model=os.environ["AZURE_CHAT_DEPLOYMENT"],
-    temperature=0,
-    max_tokens=128,
+    temperature=0,  # gpt-5.4-mini: only allowed with reasoning_effort="none"
+    reasoning_effort="none",
+    max_completion_tokens=128,  # max_tokens is rejected by gpt-5.4-mini
     messages=[
         {
             "role": "user",

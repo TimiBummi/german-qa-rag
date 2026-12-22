@@ -11,6 +11,7 @@ RG=${RG:-german-qa}
 LOCATION=${LOCATION:-germanywestcentral}
 PYTHON=${PYTHON:-.venv/Scripts/python.exe}
 export MSYS_NO_PATHCONV=1  # Git Bash would otherwise rewrite /subscriptions/... paths
+command -v az >/dev/null || export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"
 
 : "${IMAGE_TAG:?set IMAGE_TAG to a commit SHA whose image build is green}"
 set -a; source .env; set +a
@@ -44,7 +45,11 @@ print("   /health", httpx.get(f"{url}/health", timeout=120).status_code, f"{time
 print("   /ask without key", httpx.post(f"{url}/ask", json={"question": "Wo steht der Testturm?"}, timeout=60).status_code)
 r = httpx.post(f"{url}/ask", json={"question": "Wie hoch ist der Testturm in Rottweil?"},
                headers={"X-API-Key": os.environ["SERVICE_API_KEY"]}, timeout=120)
-print("   /ask with key", r.status_code, r.json().get("answer", r.text)[:120])
+try:
+    answer = r.json().get("answer", r.text)
+except ValueError:
+    answer = r.text
+print("   /ask with key", r.status_code, answer[:120], "(expected to fail while CHAT_CAPACITY=0)" if os.environ.get("CHAT_CAPACITY") == "0" else "")
 print("   /ui/", httpx.get(f"{url}/ui/", timeout=60).status_code)
 EOF
 echo "Done: $APP_URL"
